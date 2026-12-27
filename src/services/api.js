@@ -3,6 +3,7 @@ import { API_BASE_URL } from '../lib/constants'
 
 const api = axios.create({
   baseURL: API_BASE_URL,
+  withCredentials: true,
   timeout: 60000,
 })
 

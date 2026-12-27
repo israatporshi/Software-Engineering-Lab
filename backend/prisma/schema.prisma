@@ -1,0 +1,170 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Category {
+  categoryId   Int         @id @default(autoincrement()) @map("category_id")
+  categoryName String      @unique @map("category_name") @db.VarChar(100)
+  departmentId BigInt? @map("department_id")
+  description  String?
+  isActive     Boolean?    @default(true) @map("is_active")
+  createdAt    DateTime?   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  department Department?  @relation(fields: [departmentId], references: [departmentId], onUpdate: NoAction, map: "fk_category_department")
+
+  complaints   Complaint[]
+
+  @@index([departmentId], map: "idx_categories_department")
+  @@map("categories")
+}
+
+model Complaint {
+  complaintId        BigInt             @id @default(autoincrement()) @map("complaint_id")
+  trackingNumber     String             @unique @map("tracking_number") @db.VarChar(30)
+  citizenId          BigInt?            @map("citizen_id")
+  submittedBy        BigInt             @map("submitted_by")
+  categoryId         Int?               @map("category_id")
+  departmentId       BigInt?            @map("department_id")
+  title              String             @db.VarChar(200)
+  description        String
+  locationAddress    String?            @map("location_address")
+  latitude           Decimal?           @db.Decimal(10, 7)
+  longitude          Decimal?           @db.Decimal(10, 7)
+  severity           ComplaintSeverity? @default(MEDIUM)
+  urgencyScore       Decimal?           @map("urgency_score") @db.Decimal(5, 2)
+  status             ComplaintStatus?   @default(SUBMITTED)
+  createdAt          DateTime?          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime?          @default(now()) @map("updated_at") @db.Timestamptz(6)
+  resolvedAt         DateTime?          @map("resolved_at") @db.Timestamptz(6)
+  inputType          String             @default("TEXT") @map("input_type") @db.VarChar(10)
+  originalTranscript String?            @map("original_transcript")
+  analysis           Json?
+  complainantName    String?            @map("complainant_name") @db.VarChar(100)
+  complainantPhone   String?            @map("complainant_phone") @db.VarChar(20)
+  category           Category?          @relation(fields: [categoryId], references: [categoryId], onUpdate: NoAction, map: "fk_complaint_category")
+  citizen            User?              @relation("ComplaintCitizen", fields: [citizenId], references: [userId], onUpdate: NoAction, map: "fk_complaint_citizen")
+  department         Department?        @relation(fields: [departmentId], references: [departmentId], onUpdate: NoAction, map: "fk_complaint_department")
+  submitter          User               @relation("ComplaintSubmitter", fields: [submittedBy], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "fk_complaint_submitter")
+  images ComplaintImage[]
+  statusHistory ComplaintStatusHistory[]
+
+  @@index([categoryId], map: "idx_complaints_category")
+  @@index([citizenId], map: "idx_complaints_citizen")
+  @@index([createdAt], map: "idx_complaints_created")
+  @@index([departmentId], map: "idx_complaints_department")
+  @@index([latitude, longitude], map: "idx_complaints_location")
+  @@index([status], map: "idx_complaints_status")
+  @@index([submittedBy], map: "idx_complaints_submitter")
+  @@map("complaints")
+}
+
+model ComplaintImage {
+  imageId     BigInt    @id @default(autoincrement()) @map("image_id")
+  complaintId BigInt    @map("complaint_id")
+  imageUrl    String    @map("image_url") @db.Text
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  complaint Complaint @relation(fields: [complaintId], references: [complaintId], onDelete: Cascade)
+
+  @@index([complaintId], map: "idx_complaint_images_complaint")
+  @@map("complaint_images")
+}
+
+model Department {
+  departmentId   BigInt      @id @default(autoincrement()) @map("department_id")
+  departmentName String      @unique @map("department_name") @db.VarChar(150)
+  description    String?
+  contactEmail   String?     @map("contact_email") @db.VarChar(150)
+  contactPhone   String?     @map("contact_phone") @db.VarChar(20)
+  isActive       Boolean?    @default(true) @map("is_active")
+  createdAt      DateTime?   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime?   @default(now()) @map("updated_at") @db.Timestamptz(6)
+  complaints     Complaint[]
+  users          User[]
+  categories Category[]
+
+  @@map("departments")
+}
+
+model Role {
+  roleId      Int       @id @default(autoincrement()) @map("role_id")
+  roleName    String    @unique @map("role_name") @db.VarChar(30)
+  description String?   @db.VarChar(255)
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+  users       User[]
+
+  @@map("roles")
+}
+
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model User {
+  userId              BigInt      @id @default(autoincrement()) @map("user_id")
+  roleId              Int         @map("role_id")
+  departmentId        BigInt?     @map("department_id")
+  fullName            String      @map("full_name") @db.VarChar(100)
+  email               String?     @db.VarChar(150)
+  phone               String?     @unique(map: "idx_users_phone_unique", where: raw("(phone IS NOT NULL)")) @db.VarChar(20)
+  passwordHash        String      @map("password_hash") @db.VarChar(255)
+  isPhoneVerified     Boolean     @default(false) @map("is_phone_verified")
+  address             String?
+  isActive            Boolean?    @default(true) @map("is_active")
+  createdAt           DateTime?   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime?   @default(now()) @map("updated_at") @db.Timestamptz(6)
+  citizenComplaints   Complaint[] @relation("ComplaintCitizen")
+  submittedComplaints Complaint[] @relation("ComplaintSubmitter")
+  department          Department? @relation(fields: [departmentId], references: [departmentId], onUpdate: NoAction, map: "fk_user_department")
+  role                Role        @relation(fields: [roleId], references: [roleId], onDelete: NoAction, onUpdate: NoAction, map: "fk_user_role")
+  statusChanges ComplaintStatusHistory[] @relation("ComplaintStatusHistoryActor")
+
+  @@index([departmentId], map: "idx_users_department")
+  @@index([roleId], map: "idx_users_role")
+  @@map("users")
+}
+
+enum ComplaintSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+
+  @@map("complaint_severity")
+}
+
+enum ComplaintStatus {
+  SUBMITTED
+  AI_ANALYSIS
+  ASSIGNED
+  RECEIVED
+  IN_PROGRESS
+  RESOLVED
+  CONFIRMED
+  REOPENED
+  NEEDS_REVIEW
+  REJECTED
+
+  @@map("complaint_status")
+}
+
+
+model ComplaintStatusHistory {
+  historyId    BigInt          @id @default(autoincrement()) @map("history_id")
+  complaintId  BigInt          @map("complaint_id")
+  changedBy    BigInt?         @map("changed_by")
+  previousStatus ComplaintStatus? @map("previous_status")
+  newStatus    ComplaintStatus @map("new_status")
+  note         String?         @db.Text
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  complaint Complaint @relation(fields: [complaintId], references: [complaintId], onDelete: Cascade)
+  actor     User?     @relation("ComplaintStatusHistoryActor", fields: [changedBy], references: [userId], onDelete: SetNull)
+
+  @@index([complaintId, createdAt], map: "idx_complaint_status_history_complaint")
+  @@index([changedBy], map: "idx_complaint_status_history_actor")
+  @@map("complaint_status_history")
+}

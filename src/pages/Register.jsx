@@ -16,8 +16,8 @@ export default function Register() {
   const submit = async (e) => {
     e.preventDefault()
     setError('')
-    if (form.password.length < 6) {
-      setError('Password must be at least 6 characters.')
+    if (form.password.length < 8) {
+      setError('Password must be at least 8 characters.')
       return
     }
     setLoading(true)
@@ -41,7 +41,7 @@ export default function Register() {
           <input className={input} placeholder="Full name" value={form.full_name} onChange={set('full_name')} required />
           <input className={input} placeholder="Phone number" type="tel" value={form.phone} onChange={set('phone')} required />
           <input className={input} placeholder="Address (optional)" value={form.address} onChange={set('address')} />
-          <input className={input} placeholder="Password (min 6 characters)" type="password" value={form.password} onChange={set('password')} required />
+          <input className={input} placeholder="Password (min 8 characters)" type="password" value={form.password} onChange={set('password')} required />
           {error && <p className="text-danger text-sm" role="alert">{error}</p>}
           <button disabled={loading} className="w-full rounded-lg bg-primary text-white py-2.5 font-bold hover:bg-deep disabled:opacity-50">
             {loading ? 'Creating...' : 'Sign up'}

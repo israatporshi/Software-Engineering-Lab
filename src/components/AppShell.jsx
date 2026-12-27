@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { clearSession } from '../services/auth'
 
-export const ROLE_TABS = {
+const ROLE_TABS = {
   Citizen: ['Report a problem', 'My complaints', 'My profile', 'Map'],
   Operator: ['File for a citizen', 'Review queue', 'All complaints', 'Map'],
   'Department Officer': ['Overview', 'Map', 'Complaints'],
@@ -12,9 +13,14 @@ export default function AppShell({ user, tab, onTab, children }) {
   const navigate = useNavigate()
   const tabs = ROLE_TABS[user.role_name] || []
 
-  const logout = () => {
-    clearSession()
-    navigate('/login')
+  const [logoutError, setLogoutError] = useState('')
+  const logout = async () => {
+    try {
+      await clearSession()
+      navigate('/login')
+    } catch {
+      setLogoutError('Sign out failed. Please try again.')
+    }
   }
 
   return (
@@ -55,6 +61,7 @@ export default function AppShell({ user, tab, onTab, children }) {
       </aside>
 
       <main className="p-5 lg:p-8 min-w-0">
+        {logoutError && <p role="alert" className="text-danger">{logoutError}</p>}
         <h2 className="text-2xl font-extrabold mb-5">{tabs[tab]}</h2>
         {children}
       </main>

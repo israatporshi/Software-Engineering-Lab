@@ -38,6 +38,7 @@ export default function ComplaintMap({ items = [], highlightCode = null }) {
   const shown = useMemo(
     () =>
       items.filter((i) => {
+        if (i.latitude == null || i.longitude == null) return false
         const lat = Number(i.latitude)
         const lng = Number(i.longitude)
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false

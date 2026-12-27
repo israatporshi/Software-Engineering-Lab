@@ -4,7 +4,7 @@ import {
   getStats,
   listDepartments as listAdminDepartments,
 } from '../services/admin'
-import { listComplaints } from '../services/complaints'
+import { listComplaints, myComplaints } from '../services/complaints'
 import { listDepartments } from '../services/departments'
 import AppShell from '../components/AppShell'
 import ComplaintComposer from '../components/ComplaintComposer'
@@ -92,6 +92,11 @@ export default function Dashboard() {
 
   const load = useCallback(async () => {
     try {
+      if (user.cookieSession && user.role_name === 'Citizen') {
+        setComplaints(await myComplaints())
+        setError('')
+        return
+      }
       const isAdmin = user.role_name === 'Administrator'
       const requests = [
         listComplaints(),
@@ -111,7 +116,7 @@ export default function Dashboard() {
     } finally {
       setLoading(false)
     }
-  }, [user.role_name])
+  }, [user.cookieSession, user.role_name])
 
   useEffect(() => {
     load()

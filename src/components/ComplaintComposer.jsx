@@ -1,51 +1,28 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
+import BanglaVoiceInput from './BanglaVoiceInput'
+import ComplaintAnalysis from './ComplaintAnalysis'
 import { getApiErrorMessage } from '../services/api'
-import { createComplaint } from '../services/complaints'
+import { analyzeComplaint, categoryKey, categoryNames, createComplaint } from '../services/complaints'
 
-const CATEGORIES = ['roads', 'water', 'drainage', 'electricity', 'sanitation', 'other']
 const input = 'w-full border border-line rounded-lg px-4 py-2.5 text-ink bg-surface'
 
 export default function ComplaintComposer({ user, onSubmitted }) {
   const [text, setText] = useState('')
-  const [draft, setDraft] = useState(null) // { text, category, location_text, latitude, longitude }
+  const [draft, setDraft] = useState(null)
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [recording, setRecording] = useState(false)
   const [citizenId, setCitizenId] = useState('')
-  const recognitionRef = useRef(null)
-  const heardRef = useRef('')
+  const [transcript, setTranscript] = useState('')
+  const [interim, setInterim] = useState('')
+  const needsAnalysis = user.cookieSession && draft && !draft.analysis
 
-  const toggleVoice = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!SpeechRecognition) {
-      setError('Voice input is not supported in this browser. Try Chrome, or type below.')
-      return
-    }
-    if (recording) {
-      recognitionRef.current?.stop()
-      return
-    }
-    setError('')
-    const recognition = new SpeechRecognition()
-    recognition.lang = 'bn-BD'
-    recognition.interimResults = true
-    recognition.onresult = (event) => {
-      const heard = Array.from(event.results).map((r) => r[0].transcript).join(' ')
-      heardRef.current = heard
-      setText((t) => (t ? `${t.replace(/\s+$/, '')} ${heard}` : heard))
-    }
-    recognition.onerror = (e) => {
-      setError(
-        e.error === 'not-allowed'
-          ? 'The microphone is blocked on this page. Allow it in the browser, or type below.'
-          : 'Could not hear you. Try again or type below.'
-      )
-    }
-    recognition.onend = () => setRecording(false)
-    recognitionRef.current = recognition
-    setRecording(true)
-    recognition.start()
+  function handleSpeech(words, finished) {
+    setInterim(finished ? '' : words)
+    if (!finished || !words) return
+    setText((previous) => [previous.trimEnd(), words].filter(Boolean).join(' '))
+    setTranscript((previous) => [previous, words].filter(Boolean).join(' '))
   }
 
   const useMyLocation = () => {
@@ -54,29 +31,46 @@ export default function ComplaintComposer({ user, onSubmitted }) {
       return
     }
     navigator.geolocation.getCurrentPosition(
-      (pos) => setDraft((d) => ({ ...d, latitude: pos.coords.latitude, longitude: pos.coords.longitude })),
-      () => setError('Could not get your location. You can type the area instead.')
+      (pos) => setDraft((d) => d && { ...d, latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+      () => setError('Could not get your location. You can type the area instead.'),
     )
   }
 
-  const review = (e) => {
+  const review = async (e) => {
     e.preventDefault()
-    if (text.trim().length < 5) {
-      setError('Describe the problem first (at least 5 characters).')
+    if (recording || loading) return
+    const description = (draft?.text ?? text).trim()
+    if (description.length < 5 || description.length > 2000) {
+      setError('অভিযোগটি ৫ থেকে ২০০০ অক্ষরের মধ্যে লিখুন।')
       return
     }
     setError('')
-    setDraft({ text: text.trim(), category: 'roads', location_text: '', latitude: null, longitude: null })
+    setLoading(true)
+    try {
+      const analysis = user.cookieSession ? await analyzeComplaint(description) : null
+      setDraft((previous) => ({
+        ...previous,
+        text: description,
+        analysis,
+        category: analysis ? categoryKey(analysis.category) : '',
+        location_text: previous?.locationEdited ? previous.location_text : analysis?.locationAddress || '',
+      }))
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'বিশ্লেষণ করা যায়নি। আবার চেষ্টা করুন।'))
+    } finally {
+      setLoading(false)
+    }
   }
 
   const submit = async (e) => {
     e.preventDefault()
+    if (loading || needsAnalysis) return
     setMsg('')
     setError('')
     setLoading(true)
     try {
       const payload = {
-        description: draft.text,
+        description: draft.text.trim(),
         category: draft.category,
         location_text: draft.location_text || null,
       }
@@ -84,15 +78,16 @@ export default function ComplaintComposer({ user, onSubmitted }) {
         payload.latitude = draft.latitude
         payload.longitude = draft.longitude
       }
-      if (heardRef.current) payload.transcript = heardRef.current
+      if (transcript) payload.transcript = transcript
       if (user.role_name === 'Operator' && citizenId) {
         payload.citizen_id = Number(citizenId)
       }
-      const res = await createComplaint(payload)
-      setMsg(`Complaint ${res.data.data.reference_code} submitted!`)
+      const res = await createComplaint(payload, user.cookieSession)
+      const data = res.data.data
+      setMsg(`Complaint ${data.complaint?.trackingNumber || data.reference_code} submitted!`)
       setDraft(null)
       setText('')
-      heardRef.current = ''
+      setTranscript('')
       onSubmitted?.()
     } catch (err) {
       setError(getApiErrorMessage(err, 'Submit failed.'))
@@ -102,58 +97,112 @@ export default function ComplaintComposer({ user, onSubmitted }) {
   }
 
   if (draft) {
+    const action = needsAnalysis ? 'Analyze again' : 'Submit complaint'
+    const progress = needsAnalysis ? 'Analyzing…' : 'Submitting…'
     return (
-      <div className="bg-surface border border-line rounded-xl p-6 max-w-xl">
-        <h3 className="font-bold text-lg">Check what we understood</h3>
-        <p className="text-sm text-muted mb-3">Fix anything before submitting.</p>
-        <form onSubmit={submit} className="grid gap-3">
-          <textarea
-            className={input}
-            rows="3"
-            value={draft.text}
-            onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-            required
+      <div className="grid gap-5 max-w-5xl items-start xl:grid-cols-2">
+        {draft.analysis && (
+          <ComplaintAnalysis
+            analysis={draft.analysis}
+            corrected={categoryNames[draft.category] !== draft.analysis.category}
           />
-          <div className="grid sm:grid-cols-2 gap-3">
-            <select
+        )}
+        <div className="bg-surface border border-line rounded-xl p-5">
+          <h3 className="font-bold text-lg mb-3">Review your complaint</h3>
+          {transcript && (
+            <div className="mb-4 rounded-lg bg-soft p-3" lang="bn">
+              <p className="text-sm text-primary font-bold">মূল ভয়েস ট্রান্সক্রিপ্ট</p>
+              <p className="mt-1 break-words">{transcript}</p>
+            </div>
+          )}
+          <form onSubmit={needsAnalysis ? review : submit} className="grid gap-3">
+            <label htmlFor="review-description" className="text-sm font-semibold">
+              Complaint description
+            </label>
+            <textarea
+              id="review-description"
               className={input}
-              value={draft.category}
-              onChange={(e) => setDraft({ ...draft, category: e.target.value })}
-            >
-              {CATEGORIES.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-            <input
-              className={input}
-              placeholder="Area or landmark"
-              value={draft.location_text}
-              onChange={(e) => setDraft({ ...draft, location_text: e.target.value })}
+              rows="3"
+              value={draft.text}
+              aria-label="Complaint description"
+              disabled={loading}
+              maxLength={2000}
+              onChange={(e) => setDraft({ ...draft, text: e.target.value, analysis: null })}
+              required
             />
-          </div>
-          <div className="flex items-center gap-3">
-            <button type="button" onClick={useMyLocation} className="text-primary font-bold text-sm hover:underline">
-              Use my location
-            </button>
-            {draft.latitude != null && (
-              <span className="text-xs text-success font-semibold">Location attached</span>
+            {!needsAnalysis && (
+              <div className="grid sm:grid-cols-2 gap-3">
+                <label className="grid gap-1 text-sm font-semibold">
+                  Category
+                  <select
+                    className={input}
+                    value={draft.category}
+                    aria-label="Category"
+                    disabled={loading}
+                    required
+                    onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+                  >
+                    <option value="" disabled>
+                      Select a category
+                    </option>
+                    {Object.keys(categoryNames).map((c) => (
+                      <option key={c} value={c}>
+                        {categoryNames[c].replaceAll('_', ' ').toLowerCase()}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-1 text-sm font-semibold">
+                  Area or landmark
+                  <input
+                    className={input}
+                    placeholder="Area or landmark"
+                    disabled={loading}
+                    value={draft.location_text}
+                    onChange={(e) =>
+                      setDraft({ ...draft, location_text: e.target.value, locationEdited: true })
+                    }
+                  />
+                </label>
+              </div>
             )}
-          </div>
-          {msg && <p className="text-success text-sm">{msg}</p>}
-          {error && <p className="text-danger text-sm">{error}</p>}
-          <div className="flex gap-3">
-            <button disabled={loading} className="bg-primary text-white px-6 py-2.5 rounded-lg font-bold hover:bg-deep disabled:opacity-50">
-              {loading ? 'Submitting...' : 'Submit complaint'}
-            </button>
-            <button
-              type="button"
-              onClick={() => { setDraft(null); setMsg(''); setError('') }}
-              className="px-4 py-2.5 rounded-lg border border-line font-semibold text-muted hover:text-ink"
-            >
-              Start over
-            </button>
-          </div>
-        </form>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={useMyLocation}
+                className="text-primary font-bold text-sm hover:underline"
+              >
+                Use my location
+              </button>
+              {draft.latitude != null && (
+                <span className="text-xs text-success font-semibold">Location attached</span>
+              )}
+            </div>
+            {msg && <p className="text-success text-sm">{msg}</p>}
+            {error && <p className="text-danger text-sm">{error}</p>}
+            <div className="flex gap-3">
+              <button
+                disabled={loading || draft.text.trim().length < 5}
+                className="bg-primary text-white px-6 py-2.5 rounded-lg font-bold hover:bg-deep disabled:opacity-50"
+              >
+                {loading ? progress : action}
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => {
+                  setText(draft.text)
+                  setDraft(null)
+                  setMsg('')
+                  setError('')
+                }}
+                className="px-4 py-2.5 rounded-lg border border-line font-semibold text-muted hover:text-ink"
+              >
+                Back
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     )
   }
@@ -169,31 +218,68 @@ export default function ComplaintComposer({ user, onSubmitted }) {
           onChange={(e) => setCitizenId(e.target.value)}
         />
       )}
-      <button
-        type="button"
-        onClick={toggleVoice}
-        className={`w-28 h-28 rounded-full font-bold text-lg border-8 transition-colors mx-auto flex items-center justify-center ${
-          recording ? 'bg-accent text-[#2b1a00] border-soft animate-pulse' : 'bg-primary text-white border-soft hover:bg-deep'
-        }`}
-        aria-label={recording ? 'Stop recording' : 'Speak'}
-      >
-        {recording ? 'Stop' : 'Speak'}
-      </button>
-      <p className="text-sm text-muted mt-3" role="status">
-        {recording ? 'Listening… tap Stop when done.' : 'Tap and speak in Bangla. You can also type.'}
-      </p>
-      <form onSubmit={review} className="mt-4 text-left">
+      <BanglaVoiceInput
+        disabled={loading}
+        onBusy={(busy) => {
+          setRecording(busy)
+          setMsg('')
+        }}
+        onResult={handleSpeech}
+        onError={setError}
+      />
+      <form onSubmit={review} className="mt-5 text-left">
+        <div className="flex justify-between items-center mb-2">
+          <label htmlFor="complaint-text" className="font-bold">
+            অভিযোগের বিবরণ
+          </label>
+          {text && !recording && !loading && (
+            <button
+              type="button"
+              className="text-sm text-primary font-semibold hover:underline"
+              onClick={() => {
+                setText('')
+                setTranscript('')
+                setError('')
+              }}
+            >
+              মুছে ফেলুন
+            </button>
+          )}
+        </div>
         <textarea
-          className={input}
-          rows="3"
-          placeholder="What is the problem?"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
+          id="complaint-text"
+          lang="bn"
+          className={`${input} text-lg focus:outline-primary`}
+          rows="4"
+          placeholder="এখানে আপনার কথা দেখা যাবে। চাইলে লিখতেও পারেন।"
+          maxLength={2000}
+          readOnly={recording || loading}
+          value={interim ? [text.trimEnd(), interim].filter(Boolean).join(' ') : text}
+          onChange={(e) => {
+            setText(e.target.value)
+            if (!e.target.value.trim()) setTranscript('')
+            setError('')
+            setMsg('')
+          }}
         />
-        {error && <p className="text-danger text-sm mt-2">{error}</p>}
-        {msg && <p className="text-success text-sm mt-2">{msg}</p>}
-        <button className="mt-3 bg-primary text-white px-6 py-2.5 rounded-lg font-bold hover:bg-deep">
-          Continue
+        {transcript && !recording && (
+          <p className="text-muted text-sm">জমা দেওয়ার আগে লেখাটি ঠিক করে নিতে পারেন।</p>
+        )}
+        {error && (
+          <p role="alert" className="text-danger text-sm mt-2">
+            {error}
+          </p>
+        )}
+        {msg && (
+          <p role="status" className="text-success text-sm mt-2">
+            {msg}
+          </p>
+        )}
+        <button
+          disabled={recording || loading || text.trim().length < 5}
+          className="mt-3 w-full bg-primary text-white px-6 py-2.5 rounded-lg font-bold hover:bg-deep disabled:opacity-50"
+        >
+          {user.cookieSession ? (loading ? 'Analyzing…' : 'Analyze complaint') : 'Continue'}
         </button>
       </form>
     </div>

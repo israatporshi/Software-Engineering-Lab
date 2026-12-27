@@ -52,7 +52,7 @@ export default function StaffLogin() {
           ))}
         </div>
         <form onSubmit={submit} className="grid gap-3 mt-4">
-          <input className={input} placeholder="Phone number" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} required />
+          <input className={input} placeholder="Staff email or phone" value={phone} onChange={(e) => setPhone(e.target.value)} required />
           <input className={input} placeholder="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
           {error && <p className="text-danger text-sm" role="alert">{error}</p>}
           <button disabled={loading} className="w-full rounded-lg bg-primary text-white py-2.5 font-bold hover:bg-deep disabled:opacity-50">

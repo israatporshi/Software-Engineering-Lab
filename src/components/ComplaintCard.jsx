@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react'
+import ComplaintAnalysis from './ComplaintAnalysis'
 import { getApiErrorMessage } from '../services/api'
 import {
   assignComplaint,
@@ -132,8 +133,9 @@ export default function ComplaintCard({ c, user, departments, onRefresh }) {
 
       {open && detail && (
         <div className="mt-4 pt-4 border-t border-line space-y-4">
+          {detail.analysis && <ComplaintAnalysis analysis={detail.analysis} />}
           <p className="text-xs text-muted">
-            Citizen: {detail.citizen_name || '—'} · Filed {new Date(detail.created_at).toLocaleString()}
+            {detail.citizen_name && <>Citizen: {detail.citizen_name} · </>}Filed {new Date(detail.created_at).toLocaleString()}
             {detail.transcript && <><br />Voice transcript: {detail.transcript}</>}
           </p>
 
