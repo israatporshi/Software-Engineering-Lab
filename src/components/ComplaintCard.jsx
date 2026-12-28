@@ -110,11 +110,11 @@ export default function ComplaintCard({ c, user, departments, onRefresh }) {
   return (
     <div className="bg-surface border border-line rounded-xl p-5">
       <div className="flex justify-between items-start gap-3">
-        <div>
+        <div className="min-w-0 break-words">
           <p className="font-bold">{c.reference_code}</p>
-          <p className="text-sm mt-1">{c.description}</p>
+          <p className={open ? 'text-sm mt-1' : 'text-sm mt-1 line-clamp-3'}>{c.description}</p>
           <p className="text-xs text-muted mt-1.5">
-            {c.location_text || 'Location not given'} · {c.department_name || 'Unassigned'} ·{' '}
+            {c.location_text || 'Location not given'} · {c.department_name || (c.status === 'under_review' ? 'Pending human review' : 'Unassigned')} ·{' '}
             {(c.category || 'other').replace('_', ' ')}
             {c.severity ? ` · ${c.severity} severity` : ''}
           </p>

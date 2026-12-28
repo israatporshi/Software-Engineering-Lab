@@ -4,10 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "npm run demo",
+    "dev:frontend": "vite",
     "demo": "npm --prefix backend run demo",
     "test": "npm --prefix backend test && npm run test:voice",
-    "test:voice": "vitest run src/components/BanglaVoiceInput.test.jsx",
+    "test:voice": "vitest run src/components/BanglaVoiceInput.test.jsx src/components/ComplaintComposer.test.jsx",
     "build": "vite build",
     "lint": "oxlint src backend/src backend/scripts backend/tests --ignore-pattern 'backend/src/generated/**'",
     "preview": "vite preview"

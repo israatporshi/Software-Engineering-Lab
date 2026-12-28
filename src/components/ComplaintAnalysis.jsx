@@ -23,7 +23,7 @@ export default function ComplaintAnalysis({ analysis, corrected = false }) {
         <p className="mt-4 text-sm text-white/75">Recommended department</p>
         <p className="text-xl font-bold mt-1">{analysis.departmentName || 'Needs more information'}</p>
         <div className="flex items-center justify-between mt-4 mb-1 text-sm">
-          <span>Routing confidence</span>
+          <span>Routing score</span>
           <strong>{percent}%</strong>
         </div>
         <div className="h-1.5 bg-white/20 rounded-full overflow-hidden">
@@ -59,7 +59,31 @@ export default function ComplaintAnalysis({ analysis, corrected = false }) {
         </dl>
         <div className="border-t border-line mt-4 pt-4 break-words" lang="bn">
           <p className="font-bold text-primary">{analysis.intent}</p>
-          <p className="mt-1">{analysis.normalizedText}</p>
+          {analysis.dialectChanges?.length > 0 && (
+            <p className="mt-3 text-xs font-semibold text-muted">প্রমিত বাংলায় অভিযোগ</p>
+          )}
+          {analysis.matchedText && analysis.normalizedText.length > 180 ? (
+            <>
+              <p className="mt-2 text-xs font-semibold text-muted">বিভাগ বাছাইয়ের জন্য প্রাসঙ্গিক অংশ</p>
+              <p className="mt-1 break-words">{analysis.matchedText}</p>
+              <details className="mt-2 text-sm">
+                <summary className="cursor-pointer font-semibold text-primary">পুরো অভিযোগ দেখুন</summary>
+                <p className="mt-1 break-words">{analysis.normalizedText}</p>
+              </details>
+            </>
+          ) : (
+            <p className="mt-1 break-words">{analysis.normalizedText}</p>
+          )}
+          {analysis.dialectChanges?.length > 0 && (
+            <details className="mt-2 text-sm">
+              <summary className="cursor-pointer font-semibold text-primary">কোন শব্দগুলো বদলেছে?</summary>
+              <ul className="mt-2 grid gap-1">
+                {analysis.dialectChanges.map(({ from, to }) => (
+                  <li key={from}>{from} → <strong>{to}</strong></li>
+                ))}
+              </ul>
+            </details>
+          )}
           <p className="text-muted text-sm mt-2">
             {corrected ? 'ক্যাটাগরি বদলানোর কারণে অভিযোগটি যাচাই করা হবে।' : analysis.reason}
           </p>

@@ -52,6 +52,19 @@ after(async () => {
 const water = "মিরপুরে তিন দিন ধরে পানি আসছে না।";
 const clip = new URL("./fixtures/mirpur-water.wav", import.meta.url);
 
+const regionalAudio = [
+  ["bridge", "ROAD_DAMAGE", "সাঁকো ভেঙে গেছে", null],
+  ["drain", "DRAINAGE", "পানি জমে আছে", "বরিশাল"],
+  ["water", "WATER_SUPPLY", "পানি নেই", null],
+  ["current", "ELECTRICITY", "বিদ্যুৎ নেই", "সিলেট"],
+  ["waste", "WASTE_MANAGEMENT", "ময়লা নিতে", null],
+  ["pole", "ELECTRICITY", "খুঁটি ভেঙে গেছে", "রংপুর"],
+  ["road", "ROAD_DAMAGE", "রাস্তা ভেঙে গেছে", null],
+  ["pipe", "WATER_SUPPLY", "পাইপ ফেটে গেছে", null],
+  ["power", "ELECTRICITY", "বিদ্যুৎ নেই", null],
+  ["tap", "WATER_SUPPLY", "পানি নেই", null],
+];
+
 test("01 Bengali speech, silence, invalid audio and authentication", async () => {
   await citizen();
   const audio = (await readFile(clip)).subarray(44);
@@ -276,7 +289,76 @@ test("10 Review and submit a corrected voice complaint, then reload the result",
   assert.equal(details.locationAddress, "মিরপুর ১০");
   assert.equal(details.severity, "HIGH");
   assert.deepEqual(details.analysis, analysis);
-  assert.equal(saved.departmentId, null);
+  assert.equal(saved.status, "ASSIGNED");
+  assert.equal(saved.departmentId, analysis.departmentId);
+  assert.equal(details.department.departmentName, analysis.departmentName);
+  const history = await request("/complaints/" + saved.complaintId + "/history");
+  assert.deepEqual(history.data.data.history.map((entry) => entry.newStatus), ["SUBMITTED", "ASSIGNED"]);
   const list = await request("/complaints/my-complaints");
-  assert.ok(list.data.data.complaints.some((item) => item.complaintId === saved.complaintId));
+  const card = list.data.data.complaints.find((item) => item.complaintId === saved.complaintId);
+  assert.equal(card.department.departmentName, analysis.departmentName);
+  assert.equal(card.status, "ASSIGNED");
 });
+
+test("Speech model selection is authenticated and rejects unknown engines", async () => {
+  await citizen();
+  const path = "/complaints/transcribe";
+  const options = await request(path + "/options");
+  assert.equal(options.status, 200);
+  assert.equal(typeof options.data.regional, "boolean");
+  assert.equal((await request(path + "/options", undefined, "")).status, 401);
+  const audio = (await readFile(clip)).subarray(44);
+  assert.equal((await request(path + "?engine=invalid", audio)).status, 400);
+  const standard = await request(path + "?engine=standard", audio);
+  assert.equal(standard.data.data.engine, "standard");
+  assert.equal(standard.data.data.transcript, water);
+  const silence = await request(path + "?engine=regional", Buffer.alloc(32000));
+  assert.equal(silence.status, options.data.regional ? 422 : 503);
+});
+
+test("Indirect wording suggests water without automatic assignment", async () => {
+  await citizen();
+  const description = "বগুড়ায় আমাদের মহল্লায় গত তিন দিন ধরে কল খুললে এক ফোঁটাও বের হয় না। বাচ্চাদের নিয়ে খুব বিপদে আছি।";
+  const response = await request("/complaints", { title: "বগুড়া", description });
+  const saved = response.data.data.complaint;
+  assert.equal(saved.analysis.category, "WATER_SUPPLY");
+  assert.equal(saved.departmentId, null);
+  assert.equal(saved.status, "NEEDS_REVIEW");
+});
+
+test("Long reports include the last paragraph and flag separate problems", async () => {
+  await citizen();
+  const background = "এই বিষয়ে স্থানীয় বাসিন্দারা ইতিমধ্যে কয়েকবার কথা বলেছেন। ".repeat(60);
+  const description = background + "এলাকার ডাস্টবিন উপচে পড়ছে।";
+  const report = await request("/complaints", { title: "পরিষ্কার চাই", description });
+  assert.equal(report.status, 201);
+  const saved = report.data.data.complaint;
+  assert.equal(saved.description, description);
+  assert.equal(saved.analysis.category, "WASTE_MANAGEMENT");
+  assert.match(saved.analysis.matchedText, /ডাস্টবিন/);
+  assert.equal(saved.status, "ASSIGNED");
+  const mixed = await analyzeComplaint("এলাকায় বিদ্যুৎ নেই। " + description, catalog);
+  assert.equal(mixed.needsHumanReview, true);
+  const tooLong = { title: "test", description: "a".repeat(5001) };
+  assert.equal((await request("/complaints/analyze", tooLong)).status, 400);
+  assert.equal((await request("/complaints", tooLong)).status, 400);
+});
+
+for (const [file, category, phrase, location] of regionalAudio) {
+  test(`Synthetic Bengali audio: ${file} reaches ${category}`, async () => {
+    await citizen();
+    const path = new URL(`./fixtures/dialects/${file}.wav`, import.meta.url);
+    const pcm = (await readFile(path)).subarray(44);
+    const voice = await request("/complaints/transcribe", pcm);
+    assert.equal(voice.status, 200);
+    const description = voice.data.data.transcript;
+    const preview = await request("/complaints/analyze", { description });
+    assert.equal(preview.status, 200);
+    const result = preview.data.analysis;
+    assert.equal(result.category, category, description);
+    assert.equal(result.locationAddress, location?.normalize("NFC") ?? null, description);
+    assert.ok(result.normalizedText.includes(phrase.normalize("NFC")), result.normalizedText);
+    assert.ok(result.dialectChanges.length > 0);
+    assert.ok(result.departmentName);
+  });
+}

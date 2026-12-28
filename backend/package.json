@@ -5,6 +5,8 @@
   "scripts": {
     "start": "node --import tsx src/server.js",
     "demo": "node --import tsx scripts/demo.js",
+    "evaluate": "node scripts/evaluate.js",
+    "setup:regional": "python scripts/setupRegional.py",
     "seed": "node --import tsx scripts/seedCatalog.js",
     "dev": "nodemon --exec tsx src/server.js",
     "postinstall": "prisma generate",

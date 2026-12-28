@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { transcribeAudio } from '../services/speech'
+import { speechOptions, transcribeAudio } from '../services/speech'
 
 const recordingLimitMs = 29000
 const permissionError = 'মাইকের অনুমতি দিন অথবা অডিও ফাইল বেছে নিন।'
@@ -16,15 +16,42 @@ const messages = {
   processing: 'কথা থেকে লেখা তৈরি হচ্ছে…',
 }
 
-export default function BanglaVoiceInput({ onResult, onBusy, onError, disabled }) {
+export default function BanglaVoiceInput({ onResult, onBusy, onError, disabled, localSpeech, onAlternative }) {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
   const [status, setStatus] = useState('idle')
-  const [recordInstead, setRecordInstead] = useState(!Recognition)
+  const [regional, setRegional] = useState(false)
+  const [choice, setChoice] = useState('')
+  const [clip, setClip] = useState(null)
+  const [alternative, setAlternative] = useState('')
+  const playback = useRef(null)
+  const canRecord = navigator.mediaDevices?.getUserMedia && window.MediaRecorder
+  const defaultMode = Recognition && (!localSpeech || !canRecord) ? 'browser' : 'standard'
+  const mode = choice || (regional ? 'regional' : defaultMode)
   const session = useRef(null)
   const stopVoice = useRef(null)
   const fileInput = useRef(null)
   const listening = status === 'listening' || status === 'recording'
   const busy = disabled || status !== 'idle'
+
+  useEffect(() => {
+    if (!localSpeech) return
+    const controller = new AbortController()
+    speechOptions(controller.signal)
+      .then((options) => {
+        if (!controller.signal.aborted) setRegional(options.regional === true)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRegional(false)
+      })
+    return () => controller.abort()
+  }, [localSpeech])
+
+  useEffect(() => {
+    if (!clip) return
+    const url = URL.createObjectURL(clip.file)
+    playback.current.src = url
+    return () => URL.revokeObjectURL(url)
+  }, [clip])
 
   useEffect(
     () => () => {
@@ -33,7 +60,10 @@ export default function BanglaVoiceInput({ onResult, onBusy, onError, disabled }
     [],
   )
 
-  function start() {
+  function start(compare = false) {
+    setChoice(mode)
+    if (!compare) setClip(null)
+    setAlternative('')
     const controller = new AbortController()
     session.current = controller
     onError('')
@@ -48,6 +78,7 @@ export default function BanglaVoiceInput({ onResult, onBusy, onError, disabled }
     stopVoice.current = null
     setStatus('idle')
     onBusy(false)
+    if (text === null) return
     onResult(text || '', true)
     if (error) onError(error)
     else if (!text) onError('কথা বোঝা যায়নি। আবার বলুন অথবা লিখুন।')
@@ -64,10 +95,19 @@ export default function BanglaVoiceInput({ onResult, onBusy, onError, disabled }
     stopVoice.current = stopRecording
   }
 
-  async function convert(file, signal) {
+  async function convert(file, signal, compare = false) {
     setStatus('processing')
+    const primary = mode === 'regional' ? 'regional' : 'standard'
+    const engine = compare ? (clip.engine === 'regional' ? 'standard' : 'regional') : primary
     try {
-      const transcript = await transcribeAudio(file, signal)
+      const transcript = await transcribeAudio(file, signal, engine)
+      if (signal.aborted) return
+      if (compare) {
+        setAlternative(transcript)
+        finish(signal, null)
+        return
+      }
+      if (localSpeech) setClip({ file, engine, transcript })
       finish(signal, transcript)
     } catch (error) {
       const message =
@@ -128,7 +168,7 @@ export default function BanglaVoiceInput({ onResult, onBusy, onError, disabled }
       recognition.onerror = ({ error }) => {
         if (signal.aborted) return
         const blocked = error === 'not-allowed'
-        if (!blocked && error !== 'no-speech') setRecordInstead(true)
+        if (!blocked && error !== 'no-speech') setChoice('standard')
         finish(
           signal,
           confirmed,
@@ -142,7 +182,7 @@ export default function BanglaVoiceInput({ onResult, onBusy, onError, disabled }
       setStatus('listening')
       setRecordingLimit(signal, () => recognition.stop())
     } catch {
-      setRecordInstead(true)
+      setChoice('standard')
       finish(signal, '', 'লাইভ ভয়েস চালু হয়নি। রেকর্ড করতে আবার চাপ দিন।')
     }
   }
@@ -153,12 +193,35 @@ export default function BanglaVoiceInput({ onResult, onBusy, onError, disabled }
       return
     }
     const signal = start()
-    if (recordInstead) record(signal)
-    else recognizeSpeech(signal)
+    if (mode === 'browser') recognizeSpeech(signal)
+    else record(signal)
   }
 
   return (
     <div className="text-center" lang="bn">
+      {localSpeech && (
+        <div className="mb-6">
+          <label htmlFor="speech-model" className="text-sm font-semibold">কথা থেকে লেখা</label>
+          <select
+            id="speech-model"
+            className="mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2 text-ink"
+            value={mode}
+            disabled={busy}
+            onChange={(event) => setChoice(event.target.value)}
+          >
+            {regional && <option value="regional">আঞ্চলিক বাংলা · Whisper</option>}
+            <option value="standard">দ্রুত বাংলা · CTC</option>
+            {Recognition && <option value="browser">সরাসরি লেখা · ব্রাউজার</option>}
+          </select>
+          <p className="mt-2 text-sm text-muted">
+            {mode === 'browser'
+              ? 'ব্রাউজার মাইকের অডিও অনলাইনে পাঠাতে পারে। অডিও ফাইলে দ্রুত বাংলা ব্যবহার হবে।'
+              : mode === 'regional'
+                ? 'বরিশাল, রংপুর বা টাঙ্গাইলের ভাষায় বলে দেখুন। থামানোর পর লেখা আসতে কিছুটা সময় লাগবে।'
+                : 'রেকর্ড থামানোর পর বাংলা লেখা দেখাবে।'}
+          </p>
+        </div>
+      )}
       <button
         type="button"
         onClick={toggleVoice}
@@ -189,7 +252,7 @@ export default function BanglaVoiceInput({ onResult, onBusy, onError, disabled }
         </svg>
       </button>
       <p className="mt-5 font-bold text-lg" role="status">
-        {messages[status]}
+        {status === 'processing' && regional ? 'কথা থেকে লেখা তৈরি হচ্ছে। একটু অপেক্ষা করুন…' : messages[status]}
       </p>
       <input
         ref={fileInput}
@@ -212,6 +275,51 @@ export default function BanglaVoiceInput({ onResult, onBusy, onError, disabled }
         অডিও ফাইল বেছে নিন
       </button>
       <span className="text-sm text-muted"> · সর্বোচ্চ ৩০ সেকেন্ড</span>
+      {clip && (
+        <div className="mt-4">
+          <audio className="w-full" controls ref={playback} aria-label="রেকর্ডিং শুনুন" />
+          {regional && !alternative && (
+            <button
+              type="button"
+              disabled={busy}
+              className="block mx-auto mt-3 text-sm font-semibold text-primary hover:underline disabled:opacity-50"
+              onClick={() => convert(clip.file, start(true), true)}
+            >
+              {clip.engine === 'regional' ? 'একই অডিও দ্রুত বাংলাতেও দেখুন' : 'একই অডিও আঞ্চলিক বাংলাতেও দেখুন'}
+            </button>
+          )}
+          {alternative && (
+            <div className="mt-3 rounded-lg bg-soft p-3 text-left">
+              <p className="text-sm font-semibold text-muted">বিকল্প লেখা</p>
+              <p className="mt-1">{alternative}</p>
+              <button
+                type="button"
+                className="mt-2 text-sm font-bold text-primary hover:underline"
+                onClick={() => {
+                  if (onAlternative(clip.transcript, alternative)) {
+                    const engine = clip.engine === 'regional' ? 'standard' : 'regional'
+                    setClip({ ...clip, engine, transcript: alternative })
+                    setAlternative(clip.transcript)
+                  }
+                }}
+              >
+                এই লেখাটি নিন
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="mt-2 text-sm text-primary hover:underline"
+            disabled={busy}
+            onClick={() => {
+              setClip(null)
+              setAlternative('')
+            }}
+          >
+            রেকর্ডিং সরান
+          </button>
+        </div>
+      )}
     </div>
   )
 }

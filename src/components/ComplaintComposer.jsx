@@ -9,6 +9,7 @@ const input = 'w-full border border-line rounded-lg px-4 py-2.5 text-ink bg-surf
 export default function ComplaintComposer({ user, onSubmitted }) {
   const [text, setText] = useState('')
   const [draft, setDraft] = useState(null)
+  const [saved, setSaved] = useState(null)
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -40,14 +41,18 @@ export default function ComplaintComposer({ user, onSubmitted }) {
     e.preventDefault()
     if (recording || loading) return
     const description = (draft?.text ?? text).trim()
-    if (description.length < 5 || description.length > 2000) {
-      setError('অভিযোগটি ৫ থেকে ২০০০ অক্ষরের মধ্যে লিখুন।')
+    if (description.length < 5 || description.length > 5000) {
+      setError('অভিযোগটি ৫ থেকে ৫০০০ অক্ষরের মধ্যে লিখুন।')
       return
     }
     setError('')
     setLoading(true)
     try {
       const analysis = user.cookieSession ? await analyzeComplaint(description) : null
+      if (user.cookieSession && !analysis?.category) {
+        setError('বিশ্লেষণের ফল পাওয়া যায়নি। আবার চেষ্টা করুন।')
+        return
+      }
       setDraft((previous) => ({
         ...previous,
         text: description,
@@ -84,7 +89,8 @@ export default function ComplaintComposer({ user, onSubmitted }) {
       }
       const res = await createComplaint(payload, user.cookieSession)
       const data = res.data.data
-      setMsg(`Complaint ${data.complaint?.trackingNumber || data.reference_code} submitted!`)
+      if (data.complaint?.analysis) setSaved(data.complaint)
+      else setMsg(`Complaint ${data.complaint?.trackingNumber || data.reference_code} submitted. Analysis unavailable.`)
       setDraft(null)
       setText('')
       setTranscript('')
@@ -94,6 +100,26 @@ export default function ComplaintComposer({ user, onSubmitted }) {
     } finally {
       setLoading(false)
     }
+  }
+
+  if (saved) {
+    return (
+      <div className="grid max-w-2xl gap-4">
+        <div role="status" className="rounded-xl border border-line bg-surface p-5">
+          <h3 className="text-lg font-bold text-success">Complaint submitted</h3>
+          <p className="mt-1 text-sm text-muted">{saved.trackingNumber}</p>
+          <p className="mt-3 font-semibold">
+            {saved.status === 'ASSIGNED'
+              ? 'Assigned to ' + saved.analysis.departmentName
+              : 'Pending human review'}
+          </p>
+          <button className="mt-3 font-bold text-primary hover:underline" onClick={() => setSaved(null)}>
+            Report another problem
+          </button>
+        </div>
+        <ComplaintAnalysis analysis={saved.analysis} />
+      </div>
+    )
   }
 
   if (draft) {
@@ -126,7 +152,6 @@ export default function ComplaintComposer({ user, onSubmitted }) {
               value={draft.text}
               aria-label="Complaint description"
               disabled={loading}
-              maxLength={2000}
               onChange={(e) => setDraft({ ...draft, text: e.target.value, analysis: null })}
               required
             />
@@ -219,12 +244,22 @@ export default function ComplaintComposer({ user, onSubmitted }) {
         />
       )}
       <BanglaVoiceInput
+        localSpeech={user.cookieSession}
         disabled={loading}
         onBusy={(busy) => {
           setRecording(busy)
           setMsg('')
         }}
         onResult={handleSpeech}
+        onAlternative={(original, replacement) => {
+          if (!text.endsWith(original)) {
+            setError('আপনি লেখাটি বদলেছেন। নিজের পরিবর্তন রাখতে প্রয়োজনীয় শব্দগুলো হাতে ঠিক করুন।')
+            return false
+          }
+          setText(text.slice(0, -original.length) + replacement)
+          setError('')
+          return true
+        }}
         onError={setError}
       />
       <form onSubmit={review} className="mt-5 text-left">
@@ -252,7 +287,6 @@ export default function ComplaintComposer({ user, onSubmitted }) {
           className={`${input} text-lg focus:outline-primary`}
           rows="4"
           placeholder="এখানে আপনার কথা দেখা যাবে। চাইলে লিখতেও পারেন।"
-          maxLength={2000}
           readOnly={recording || loading}
           value={interim ? [text.trimEnd(), interim].filter(Boolean).join(' ') : text}
           onChange={(e) => {
@@ -262,6 +296,12 @@ export default function ComplaintComposer({ user, onSubmitted }) {
             setMsg('')
           }}
         />
+        <p className="text-right text-xs text-muted">{text.length} / 5000</p>
+        {!user.cookieSession && (
+          <p className="mt-2 text-sm" role="status">
+            This server supports manual submission only. For analysis, run <code>npm run demo</code> and sign in there.
+          </p>
+        )}
         {transcript && !recording && (
           <p className="text-muted text-sm">জমা দেওয়ার আগে লেখাটি ঠিক করে নিতে পারেন।</p>
         )}

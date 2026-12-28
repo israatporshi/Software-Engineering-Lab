@@ -1,10 +1,11 @@
 import { pipeline } from "@huggingface/transformers";
 import { departments } from "./departments.js";
+import { cosine, encode, splitComplaint, trainClassifier } from "./classifier.js";
+import { normalizeDialect } from "./dialects.js";
 import {
   complaintIntent,
   extractDuration,
   extractLocation,
-  normalizeBangla,
   problemText,
   severityOf,
 } from "./bengali.js";
@@ -41,7 +42,8 @@ async function loadModels() {
     start = end;
     return { entry, exampleVectors };
   });
-  return { embed, generate, index };
+  const classify = await trainClassifier(embed);
+  return { embed, generate, index, classify };
 }
 
 export function prepareAnalysis() {
@@ -60,6 +62,7 @@ function evidenceFor(entry, text) {
     return 0;
   }
   if (entry.category === "ROAD_DAMAGE" && !hasClue && !matches("pothole")) return 0.15;
+  if (entry.category === "ROAD_DAMAGE" && /রাস্তার বাতি|সড়কবাতি/.test(text) && !/গর্ত|পিচ/.test(text)) return 0.15;
   if (entry.category === "WATER_SUPPLY" && !hasClue && !matches("নলকূপ")) return 0.12;
   if (
     entry.category === "DRAINAGE" &&
@@ -73,21 +76,23 @@ function evidenceFor(entry, text) {
   return hasClue ? 1 : 0.65;
 }
 
-function cosineSimilarity(vector, query) {
-  return vector.reduce((sum, value, i) => sum + value * query[i], 0);
-}
-
 async function retrieve(text, models) {
-  const query = await models.embed("query: " + text, embeddingOptions);
-  const lowerText = text.toLowerCase();
-  return models.index
-    .map(({ entry, exampleVectors }) => {
-      const scores = exampleVectors.map((vector) => cosineSimilarity(vector, query.data));
-      const similarity = Math.max(...scores);
-      const evidence = evidenceFor(entry, lowerText);
-      return { entry, similarity, evidence, rank: similarity + 0.18 * evidence };
-    })
-    .sort((a, b) => b.rank - a.rank);
+  const chunks = splitComplaint(text);
+  const vectors = await encode(models.embed, chunks);
+  const votes = vectors.map(models.classify);
+  const ranked = models.index.map(({ entry, exampleVectors }) => {
+    const matches = vectors.map((query, i) => {
+      const similarity = Math.max(...exampleVectors.map((vector) => cosine(vector, query)));
+      const evidence = evidenceFor(entry, chunks[i].toLowerCase());
+      const vote = votes[i];
+      const learned = vote.category === entry.category && vote.margin >= 0.012;
+      const rank = similarity + 0.18 * evidence + (learned ? 0.08 : 0);
+      return { entry, similarity, evidence, learned, rank, excerpt: chunks[i] };
+    });
+    const best = matches.sort((a, b) => b.rank - a.rank)[0];
+    return { ...best, hasEvidence: matches.some((match) => match.evidence >= 0.65) };
+  });
+  return ranked.sort((a, b) => b.rank - a.rank);
 }
 
 async function generateRecommendation(generate, candidates) {
@@ -107,10 +112,11 @@ async function generateRecommendation(generate, candidates) {
   return candidates.find(({ entry }) => normalize(entry.name) === answer)?.entry;
 }
 
-function predictDepartment(problem, best, margin) {
+function predictDepartment(best, margin, unsupported) {
   if (best.evidence >= 0.6) return best.entry;
-  const outOfScope = /গ্যাস|ইন্টারনেট|টেলিফোন|\bgas\b/i.test(problem);
-  if (outOfScope || best.similarity < 0.88 || margin < 0.04) return null;
+  if (unsupported) return null;
+  if (best.learned) return best.entry;
+  if (best.similarity < 0.88 || margin < 0.04) return null;
   return best.entry;
 }
 
@@ -123,15 +129,16 @@ function routingConfidence(best, margin, { mapped, ambiguous, agreement }) {
   return Math.round(100 * Math.min(ceiling, Math.max(0, score))) / 100;
 }
 
-function routingReason(prediction, mapped, ambiguous) {
-  if (ambiguous) return "একাধিক বিভাগের কাজের সঙ্গে মিল আছে। একজন অপারেটর যাচাই করবেন।";
+function routingReason(prediction, mapped, ambiguous, needsHumanReview) {
+  if (ambiguous) return "একাধিক সমস্যার ইঙ্গিত আছে। বিভাগ নির্ধারণে মানুষের যাচাই প্রয়োজন।";
   if (!prediction) return "অভিযোগটি কোন বিভাগের তা নির্ধারণের জন্য আরও তথ্য প্রয়োজন।";
   if (!mapped) return "সক্রিয় বিভাগের সঙ্গে এই অভিযোগের মিল যাচাই করা প্রয়োজন।";
+  if (needsHumanReview) return prediction.scope + " মিলটি নিশ্চিত করতে মানুষের যাচাই প্রয়োজন।";
   return prediction.scope;
 }
 
 export async function analyzeComplaint(description, catalog) {
-  const text = normalizeBangla(description);
+  const { text, changes } = normalizeDialect(description);
   const duration = extractDuration(text);
   const problem = problemText(text);
   const models = await prepareAnalysis();
@@ -139,18 +146,22 @@ export async function analyzeComplaint(description, catalog) {
   const candidates = ranked.slice(0, 2);
   const [best, second] = candidates;
   const margin = best.rank - second.rank;
-  const prediction = predictDepartment(problem, best, margin);
+  const unsupported = /গ্যাস|ইন্টারনেট|টেলিফোন|\bgas\b/i.test(problem);
+  const prediction = predictDepartment(best, margin, unsupported);
   const generated = prediction ? await generateRecommendation(models.generate, candidates) : null;
 
   const category = prediction?.category ?? "OTHER";
   const record = catalog.find((item) => item.categoryName === category);
   const department = record?.department;
   const mapped = prediction && department?.isActive && department.departmentName === prediction.name;
-  const ambiguous = ranked.filter(({ evidence }) => evidence >= 0.65).length > 1;
+  const ambiguous = Boolean(prediction && unsupported) || ranked.filter((item) => item.hasEvidence).length > 1;
   const confidence = routingConfidence(best, margin, { mapped, ambiguous, agreement: generated === prediction });
+  const needsHumanReview = !mapped || ambiguous || best.evidence < 1 || confidence < reviewThreshold;
 
   return {
     normalizedText: text,
+    matchedText: prediction ? best.excerpt : null,
+    dialectChanges: changes,
     intent: complaintIntent(text, prediction),
     duration,
     category,
@@ -161,8 +172,8 @@ export async function analyzeComplaint(description, catalog) {
     departmentId: mapped ? department.departmentId.toString() : null,
     departmentName: mapped ? department.departmentName : null,
     confidence,
-    needsHumanReview: confidence < reviewThreshold,
-    reason: routingReason(prediction, mapped, ambiguous),
+    needsHumanReview,
+    reason: routingReason(prediction, mapped, ambiguous, needsHumanReview),
     retrieval: candidates.map(({ entry, similarity }) => ({
       department: entry.name,
       evidence: entry.scope,

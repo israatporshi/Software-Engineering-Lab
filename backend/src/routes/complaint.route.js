@@ -3,6 +3,7 @@ import { ROLES } from "../constants/roles.js";
 import {
   createComplaint,
   previewAnalysis,
+  speechOptions,
   getComplaintDetails,
   getComplaintStatusHistory,
   getMyComplaints,
@@ -15,6 +16,8 @@ import { authorize } from "../middlewares/role.middleware.js";
 import upload from "../middlewares/upload.middleware.js";
 
 const router = Router();
+
+router.get("/transcribe/options", authenticate, authorize(ROLES.CITIZEN, ROLES.OPERATOR), speechOptions);
 
 router.post("/analyze", authenticate, authorize(ROLES.CITIZEN, ROLES.OPERATOR), previewAnalysis);
 

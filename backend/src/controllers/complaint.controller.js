@@ -2,22 +2,31 @@ import prisma from "../config/prisma.js";
 import { OFFICER_STATUS_TRANSITIONS } from "../constants/complaintStatusTransitions.js";
 import { uploadImage } from "../services/cloudinary.service.js";
 import { transcribePcm16 } from "../services/banglaSpeech.js";
+import { regionalAvailable, transcribeRegional } from "../services/regionalSpeech.js";
 import { analyzeWithCatalog } from "../analysis/catalog.js";
 
 function validDescription(description) {
-  return typeof description === "string" && description.trim().length >= 5 && description.length <= 2000;
+  return typeof description === "string" && description.trim().length >= 5 && description.length <= 5000;
 }
 
 export const previewAnalysis = async (req, res) => {
   const description = req.body?.description;
   if (!validDescription(description)) {
-    return res.status(400).json({ success: false, message: "Write between 5 and 2000 characters." });
+    return res.status(400).json({ success: false, message: "Write between 5 and 5000 characters." });
   }
   const analysis = await analyzeWithCatalog(description);
   res.json({ success: true, analysis });
 };
 
+export const speechOptions = (_req, res) => {
+  res.json({ regional: regionalAvailable() });
+};
+
 export const transcribeComplaint = async (req, res) => {
+  const engine = req.query.engine ?? "standard";
+  if (!["standard", "regional"].includes(engine)) {
+    return res.status(400).json({ success: false, message: "Unknown speech model" });
+  }
   const audio = req.body;
   if (!Buffer.isBuffer(audio) || audio.length < 6400 || audio.length % 2) {
     return res.status(400).json({ success: false, message: "অডিওটি আবার রেকর্ড করুন।" });
@@ -25,17 +34,22 @@ export const transcribeComplaint = async (req, res) => {
 
   let transcript;
   try {
-    transcript = await transcribePcm16(audio);
+    transcript = engine === "regional" ? await transcribeRegional(audio) : await transcribePcm16(audio);
   } catch (error) {
     console.error("Bangla transcription failed:", error.message);
     return res
       .status(503)
-      .json({ success: false, message: "ভয়েস সেবা এখন পাওয়া যাচ্ছে না। আবার চেষ্টা করুন।" });
+      .json({
+        success: false,
+        message: engine === "regional"
+          ? "আঞ্চলিক মডেল এখন ব্যস্ত বা চালু হয়নি। আবার চেষ্টা করুন অথবা দ্রুত বাংলা বেছে নিন।"
+          : "ভয়েস সেবা এখন পাওয়া যাচ্ছে না। আবার চেষ্টা করুন।",
+      });
   }
   if (!/[\u0980-\u09ff]/u.test(transcript)) {
     return res.status(422).json({ success: false, message: "কথা বোঝা যায়নি। একটু জোরে আবার বলুন।" });
   }
-  return res.json({ success: true, data: { transcript } });
+  return res.json({ success: true, data: { transcript, engine } });
 };
 
 export const createComplaint = async (req, res, next) => {
@@ -151,6 +165,8 @@ export const createComplaint = async (req, res, next) => {
 
     const trackingNumber = `VD-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 
+    const departmentId = analysis.needsHumanReview ? null : BigInt(analysis.departmentId);
+    const status = departmentId ? "ASSIGNED" : "NEEDS_REVIEW";
     const complaint = await prisma.complaint.create({
       data: {
         trackingNumber,
@@ -167,7 +183,8 @@ export const createComplaint = async (req, res, next) => {
         longitude: parsedLongitude,
         inputType: transcript ? "VOICE" : "TEXT",
         originalTranscript: transcript,
-        status: analysis.needsHumanReview ? "NEEDS_REVIEW" : "SUBMITTED",
+        departmentId,
+        status,
 
         images: {
           create: uploadedImages.map((image) => ({
@@ -175,12 +192,14 @@ export const createComplaint = async (req, res, next) => {
           })),
         },
         statusHistory: {
-          create: {
-            previousStatus: null,
-            newStatus: analysis.needsHumanReview ? "NEEDS_REVIEW" : "SUBMITTED",
-            changedBy: req.user.userId,
-            note: "Complaint submitted",
-          },
+          create: [
+            { newStatus: "SUBMITTED", changedBy: req.user.userId, note: "Complaint submitted" },
+            {
+              previousStatus: "SUBMITTED",
+              newStatus: status,
+              note: departmentId ? "Assigned to " + analysis.departmentName : "Pending human review",
+            },
+          ],
         },
       },
       select: {

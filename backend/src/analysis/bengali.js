@@ -1,49 +1,7 @@
-const phrases = [
-  [
-    "আইতাছে না|আসে না|আসতেছে না|আসেনা|আইতেছে না|আহে না|আইয়ে না|আইতাসে না|আয় না|ashche na|ashe na|ase na",
-    "আসছে না",
-  ],
-  ["হইতেছে|হইতাছে|হইতাসে", "হচ্ছে"],
-  ["ভাইঙ্গা|ভাইঙা|ভাঙ্গিয়া|ভাংগা গিয়া", "ভেঙে"],
-  ["হইয়া", "হয়ে"],
-  ["হইছে|হইসে", "হয়েছে"],
-  ["গেছেগা|গ্যাছে|গেসে|গিছে|গেছে গা|গ্যাছে গা", "গেছে"],
-  ["পরছে|পইড়া|পইরা", "পড়ে"],
-  ["ছিড়া|ছিইড়া|ছিঁড়া", "ছিঁড়ে"],
-  ["জইমা রইছে|জইমা আছে", "জমে আছে"],
-  ["জইমা|জমিয়া", "জমে"],
-  ["ফালাইয়া|ফেলাইছে|ফালায়া", "ফেলে"],
-  ["করতেছে|করতাছে", "করছে"],
-  ["নাই|নাইরে|নাইকা|নাইগা|নাইগো|নায়|নাই তো|নেইরে|nai|nei", "নেই"],
-  ["কারেন্ট|কারেণ্ট|কারেন|ইলেকট্রিসিটি|current|karent|carent|bidyut", "বিদ্যুৎ"],
-  ["কারেন্টের|বিদ্যুৎএর", "বিদ্যুতের"],
-  ["কারেন্টও", "বিদ্যুৎও"],
-  ["পানিডা|পানিটা|ফানি|পানি টা|pani", "পানি"],
-  ["রাস্তাডা|রাস্তাটা|রাসতাডা|রাস্তাখান|rasta", "রাস্তা"],
-  ["ময়লা আবর্জনা|ময়লাডা|মইলা|ময়লাগুলা|ময়লাগুলো|ময়লা গুলা|moyla", "ময়লা"],
-  ["ড্রেইন|ড্রেনটা|ড্রেনডা", "ড্রেন"],
-  ["আঁই|মুই|হামি", "আমি"],
-  ["অইছে|অইসে", "হয়েছে"],
-  ["নামতাছে না|নামতেছে না", "নামছে না"],
-  ["পাইতাছি না|পাইতেছি না|পাই না", "পাচ্ছি না"],
-  ["যাইতেছে না|যাইতাছে না", "যাচ্ছে না"],
-  ["ধইরা|ধইর‍্যা|ধরিয়া|dhore", "ধরে"],
-  ["আমাগো|আমগো|মোদের|আঁরার|আমরার|amader", "আমাদের"],
-  ["এলাকাত|এলাকায়ে|এলাকাতো", "এলাকায়"],
-  ["দিয়া|দিয়া দিয়া", "দিয়ে"],
-  ["আছে রে|আসে রে|আসে গো|আছে গো|আছে গা", "আছে"],
-  ["কইরা|কইর‍্যা|করিয়া", "করে"],
-];
-
-const replacements = phrases.map(([variants, standard]) => [
-  new RegExp(`(?<![\\p{L}\\p{M}])(?:${variants.normalize("NFC")})(?![\\p{L}\\p{M}])`, "giu"),
-  standard,
-]);
+import { normalizeDialect } from "./dialects.js";
 
 export function normalizeBangla(input) {
-  let text = input.normalize("NFC").replace(/\s+/g, " ").trim();
-  for (const [pattern, standard] of replacements) text = text.replace(pattern, standard);
-  return text.normalize("NFC");
+  return normalizeDialect(input).text;
 }
 
 function numberValue(value) {
@@ -158,14 +116,14 @@ const places = [
 
 const numbers = "এক|দুই|তিন|চার|পাঁচ|ছয়|সাত|আট|নয়|দশ|এগারো|বারো|তেরো|চৌদ্দ|পনেরো|ষোলো|সতেরো|আঠারো|বিশ";
 const placePattern = new RegExp(
-  `(?<![\\p{L}\\p{M}])(${places.join("|")})(?:তে|য়ে|য়|ে|র|এর)?(?![\\p{L}\\p{M}])` +
+  `(?<![\\p{L}\\p{M}])(${places.join("|")})(?:তে|য়ে|য়|ে|র|এর|ত)?(?![\\p{L}\\p{M}])` +
     `(?:[ ,–-]*(?:(?:সেক্টর|রোড|ব্লক|ওয়ার্ড|sector|road|block)[ -]*)?(?:[০-৯0-9]+|(?:${numbers})(?=\\s*(?:নম্বর|নং)))(?![০-৯0-9]|\\s*(?:দিন|ঘণ্টা|ঘন্টা|মাস|সপ্তাহ|বছর)))?`,
   "giu",
 );
 
 export function extractLocation(text) {
   const matches = Array.from(text.matchAll(placePattern), (match) => {
-    const suffix = match[0].slice(match[1].length).replace(/^(?:তে|য়ে|য়|ে|র|এর)/u, "");
+    const suffix = match[0].slice(match[1].length).replace(/^(?:তে|য়ে|য়|ে|র|এর|ত)/u, "");
     return match[1] + suffix.replace(/^[ ,–-]+/, " ");
   });
   if (matches.length) return [...new Set(matches)].slice(0, 3).join(", ");
@@ -174,7 +132,8 @@ export function extractLocation(text) {
   );
   if (landmark && !/^(আমার|আমাদের|এই|পুরো|একটি) /u.test(landmark[1])) return landmark[1];
   const area = text.match(/(?:^|[।,]\s*|আমাদের |আমি )([\p{L}\p{M}]{3,}?)(?: এলাকায়| গ্রামে| থেকে বলছি)/u);
-  return area && !["আমার", "আমাদের", "এই", "পুরো", "সারা", "এলাকার"].includes(area[1]) ? area[1] : null;
+  const genericAreas = ["আমার", "আমাদের", "এই", "পুরো", "সারা", "এলাকার", "ওই", "এখানে", "সেখানে"];
+  return area && !genericAreas.includes(area[1]) ? area[1] : null;
 }
 
 export function extractDuration(text) {
@@ -200,18 +159,20 @@ export function complaintIntent(description, prediction) {
   const text = problemText(description);
   switch (prediction.category) {
     case "WATER_SUPPLY":
-      if (/পানির কল|টিউবওয়েল নষ্ট/.test(text)) return "পানির কল মেরামত";
+      if (/পানির কল|কল নষ্ট|টিউবওয়েল নষ্ট|নলকূপ নষ্ট/.test(text)) return "পানির কল মেরামত";
       if (/ফেটেছে|ফেটে|লিক|leak/i.test(text)) return "পানির পাইপ মেরামত";
       if (/দূষিত|ময়লা|দুর্গন্ধ|নোংরা/.test(text)) return "পানির মান পরীক্ষা ও বিশুদ্ধ পানি সরবরাহ";
       return "পানি সরবরাহ স্বাভাবিক করা";
     case "ELECTRICITY":
-      if (/সড়কবাতি|রাস্তার বাতি/.test(text)) return "সড়কবাতি মেরামত";
+      if (/সড়কবাতি|রাস্তার বাতি|বাতি জ্বলে না/.test(text)) return "সড়কবাতি মেরামত";
       if (/ছিঁড়|ছিড়|খুঁটি|পড়ে|স্পার্ক|আগুন|wire/i.test(text)) return "বৈদ্যুতিক ঝুঁকি দূর করা";
       return "বিদ্যুৎ সরবরাহ স্বাভাবিক করা";
     case "DRAINAGE":
       if (/ম্যানহোল/.test(text)) return "ম্যানহোল মেরামত";
       break;
     case "ROAD_DAMAGE":
+      if (/সাঁকো/.test(text)) return "সাঁকো মেরামত";
+      if (/সেতু|ব্রিজ/.test(text)) return "সেতু মেরামত";
       if (/গর্ত|pothole/i.test(text)) return "রাস্তার গর্ত মেরামত";
       break;
   }
@@ -232,6 +193,7 @@ export function severityOf(description, duration) {
     /জরুরি|বিপদ|গুরুতর|সম্পূর্ণ বন্ধ|দূষিত|অসুস্থ|আহত|বড় গর্ত|চলাচল বন্ধ|তলিয়ে|হাসপাতাল|urgent|dangerous/i;
 
   if (danger.test(text)) return "CRITICAL";
+  if (/খুঁটি (?:ভেঙে|পড়ে)|সাঁকো ভেঙে|সেতু ভেঙে/u.test(text)) return "HIGH";
   if (isProlonged(duration) || urgent.test(text)) return "HIGH";
   if (/সামান্য|ছোট|অল্প|হালকা|minor|small/i.test(text)) return "LOW";
   return "MEDIUM";
