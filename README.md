@@ -59,6 +59,14 @@ The ranker combines this signal with department examples and local rules. FLAN-T
 
 ### Selenium browser tests
 
+For a single Python script using basic Selenium commands, run `npm run demo` in one terminal. In another terminal at the repository root, run the command below and enter the port printed by the demo server.
+
+```powershell
+.\.venv\Scripts\python.exe selenium-tests/basic_testing.py
+```
+
+This opens Chrome and performs 15 sequential checks. The script stops at the first failed assertion and prints each successful check in the terminal. The existing pytest suite below provides independent tests and an HTML report.
+
 The [15 Chrome tests](selenium-tests/test_complaints.py) cover citizen login, Bengali typing, WAV upload, speech transcription, dialect normalization, classification, location, severity, retrieval, routing score, the analysis panel, submission, human review, persistence after reload and invalid input.
 
 Install the frontend and backend dependencies as described above. Use Google Chrome and Python 3.11 or later. Run these commands from the repository root in PowerShell.
