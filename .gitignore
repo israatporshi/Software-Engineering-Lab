@@ -12,6 +12,12 @@ dist
 dist-ssr
 *.local
 
+# Selenium
+.venv/
+__pycache__/
+.pytest_cache/
+selenium-tests/reports/
+
 # Environment variables and secrets
 .env
 .env.*

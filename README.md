@@ -28,21 +28,71 @@ Open the login URL printed in the terminal, normally [127.0.0.1:5174/login](http
 
 The demo uses an isolated in-memory PostgreSQL database (PGlite) and a loopback API. Restarting clears reports and demo sessions. The models stay in `backend/.cache` and are excluded from Git. No API keys are required. The sample is synthetic Bangla speech. Browser speech recognition may use the browser provider's online service. File uploads and the recording fallback use the local speech model. The application stores the transcript and submitted text, without retaining the recording.
 
+## Regional Bengali
+
+The optional regional recognizer uses the [Bengali.AI regional Whisper Medium model](https://huggingface.co/bengaliAI/tugstugi_bengaliai-regional-asr_whisper-medium) trained on [Ben-10](https://huggingface.co/datasets/bengaliAI/Ben-10). The [CTranslate2 conversion](https://huggingface.co/IamSanjid/tugstugi_bengaliai-regional-asr_whisper-medium-ct2) runs on CPU through [faster-whisper](https://github.com/SYSTRAN/faster-whisper). The standard recognizer stays available without Python.
+
+To enable regional input on a new machine, install Python 3.11 or newer (tested with 3.13 on Windows) and run the following at the project root. The one-time setup creates an isolated environment under `backend/.cache`, installs the Python dependencies and downloads about 1.53 GB of model files. The installer verifies the weights and configuration files. No API key is needed.
+
+```sh
+npm --prefix backend run setup:regional
+npm run demo
+```
+
+1. In **Report a problem**, choose **আঞ্চলিক বাংলা · Whisper**. Press the microphone, speak, and press stop. The first recording takes longer while the model loads. File uploads also use the selected local model.
+2. Play the recording back and compare the text. **একই অডিও দ্রুত বাংলাতেও দেখুন** runs the same clip through the smaller CTC model. Select **এই লেখাটি নিন** to use the alternate wording, or type edits before analysis. The first transcript remains available on the review screen.
+3. The two local modes send PCM audio only to the configured application backend. Use the local demo for on-device processing. The server discards the audio after inference. Browser speech is a separate option and may send audio to its provider. The speech worker processes one clip at a time and closes after 90 seconds of inactivity.
+
+The dialect model produces text from sound. Text normalization and routing run only after the citizen requests analysis. Neither recognizer guarantees a verbatim transcription. Verify place names, negations and numbers before submitting.
+
+Try [bridge.wav](backend/tests/fixtures/dialects/bridge.wav) in the citizen form. After **Analyze complaint**, expand **কোন শব্দগুলো বদলেছে?** to compare the transcript with the standard Bengali used for routing. The original wording stays available for correction.
+
+[Dialect rules](backend/src/analysis/dialects.js) match complete words and prefer longer phrases. The [text tests](backend/tests/dialects.test.js) cover spelling, context, names and negation. The ten [synthetic recordings](backend/tests/fixtures/dialects) exercise transcription and routing with colloquial phrases. Measuring performance across accents requires recordings from native speakers.
+
+## Local complaint routing
+
+The [72 synthetic examples](backend/data/complaints.bn.json) cover five departments and OTHER. At startup the [classifier](backend/src/analysis/classifier.js) encodes them with frozen multilingual E5, computes a normalized center per class and combines similarity to the center and nearest example. It never trains on citizen submissions. Longer descriptions are split into short windows, up to 5,000 characters per complaint.
+
+The ranker combines this signal with department examples and local rules. FLAN-T5 checks the selected service against the two retrieved department descriptions. The score is a heuristic. Automatic assignment requires strong evidence, an active mapping, a score of at least 85%, and no detected conflict. Changing the category also triggers review. The server recomputes routing on submission. The receipt shows the saved decision. **My complaints → View details** reopens the analysis.
+
 ## Verify
+
+### Selenium browser tests
+
+The [15 Chrome tests](selenium-tests/test_complaints.py) cover citizen login, Bengali typing, WAV upload, speech transcription, dialect normalization, classification, location, severity, retrieval, routing score, the analysis panel, submission, human review, persistence after reload and invalid input.
+
+Install the frontend and backend dependencies as described above. Use Google Chrome and Python 3.11 or later. Run these commands from the repository root in PowerShell.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r selenium-tests/requirements.txt
+.\.venv\Scripts\python.exe -m pytest selenium-tests -v --html=selenium-tests/reports/results.html --self-contained-html --junitxml=selenium-tests/reports/results.xml
+```
+
+Add `--headed` to watch the run. Selenium Manager may download a matching ChromeDriver the first time. The suite starts a separate local demo and discards its temporary database at the end. Chrome uses a temporary profile. The first run needs the speech and analysis models described above.
+
+Open `selenium-tests/reports/results.html` for screenshots and individual results. The regional test uses Whisper when installed and the standard CTC model otherwise. The report records the actual engine for that test. The audio tests upload WAV files and do not require microphone access.
+
+### API, component and routing checks
 
 ```sh
 npm test
+npm --prefix backend run evaluate
+npm --prefix backend run evaluate -- --extra
 npm run lint
 npm run build
 ```
 
 The [backend suite](backend/tests/phase2.test.js) runs the models, authenticated API and temporary database. [Voice control tests](src/components/BanglaVoiceInput.test.jsx) simulate browser speech and recording events in jsdom. A physical microphone needs browser permission and a separate manual check.
 
+The evaluation scripts use [development cases](backend/tests/routing-cases.json) and [additional examples](backend/tests/routing-extra.json). Both sets are synthetic. They report single-category matches, mixed reports set aside for review, automatic decisions and incorrect automatic decisions. Use separately labeled real complaints before estimating field accuracy.
+
 ## Layout
 
 | Area | Entry points |
 | --- | --- |
 | Voice capture, audio conversion | [BanglaVoiceInput](src/components/BanglaVoiceInput.jsx), [speech](src/services/speech.js), [Bangla CTC](backend/src/services/banglaSpeech.js) |
+| Regional speech | [Model setup](backend/scripts/setupRegional.py), [Node service](backend/src/services/regionalSpeech.js), [Whisper worker](backend/src/services/regionalSpeech.py) |
 | Text, location and severity rules | [bengali.js](backend/src/analysis/bengali.js) |
 | Department knowledge and scoring | [departments.js](backend/src/analysis/departments.js), [routing.js](backend/src/analysis/routing.js), [catalog.js](backend/src/analysis/catalog.js) |
 | Form and saved results | [ComplaintComposer](src/components/ComplaintComposer.jsx), [ComplaintAnalysis](src/components/ComplaintAnalysis.jsx), [ComplaintCard](src/components/ComplaintCard.jsx) |
@@ -52,7 +102,7 @@ The [backend suite](backend/tests/phase2.test.js) runs the models, authenticated
 
 For a **new empty PostgreSQL database**, copy `backend/.env.example` to `backend/.env`, set the connection URL and a private random JWT secret of at least 32 characters. From `backend` run `npx prisma migrate deploy`, `npm run seed` and `npm start`. For an existing team database, reconcile the baseline schema and add the nullable complaint analysis field through a reviewed migration before enabling the API.
 
-For the separate Vite client, set `VITE_API_BASE_URL=http://localhost:5000/api` in the root `.env.local` and run `npm run dev` at the repository root. Without an override this command uses the legacy hosted API, which may lack the new routes. Use `npm run demo` for the integrated Phase 2 preview.
+`npm run dev` and `npm run demo` both run the integrated local preview. For a separate Vite client, set `VITE_API_BASE_URL=http://localhost:5000/api` in the root `.env.local` and run `npm run dev:frontend`. Without an override the standalone client uses the legacy hosted API, which may lack the analysis routes.
 
 ## Credits
 
